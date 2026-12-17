@@ -56,7 +56,7 @@ PHPStan на level 9 с `checkOctaneCompatibility` и `checkModelProperties`. `p
 - **`spatie/laravel-health` — опциональная зависимость** (`suggest`, dev-only). `HealthResults` резолвит `ResultStore` из контейнера; при отсутствии пакета или сбое хранилища контроллер кладёт текст в `exception`. Классы в `src/Health/` наследуют классы laravel-health, поэтому ссылаться на них из провайдера и обязательных путей нельзя.
 - **`TelegramChannel` не бросает исключений**: `health:check` шлёт уведомление до сохранения результатов, и сбой Telegram оставил бы портал без данных.
 - **`/space/check` доступен во время `artisan down`** — исключение ставит провайдер; в Laravel 10 нет `PreventRequestsDuringMaintenance::except()`, там оно добавляется через `afterResolving`.
-- **Список пакетов в `getComposerInfo()` захардкожен** — версии тянутся через `Composer\InstalledVersions`, отсутствующие дают `null`. Добавление пакета в мониторинг = правка этого массива.
+- **Список пакетов в `getComposerInfo()` захардкожен** — версии тянутся через `Composer\InstalledVersions`, отсутствующие дают `null`. Добавление пакета в мониторинг = правка этого массива. Критерий: версия влияет на безопасность или работу прода либо пакету на проде не место; dev-инструменты не добавляем.
 - **Ответ webhook'а собирается по секциям** (`getAppInfo`, `getMailInfo`, `getDatabaseInfo`, `getQueueInfo`, `getHealthcheckInfo`, `getCloudInfo`), сбой секции попадает в её `exception`; пароль в `database.database.url` маскируется; секция horizon дополнительно обёрнута в try/catch и кладёт текст ошибки в `horizon.th`. Форму payload'а потребляет внешний сервис — менять ключи только согласованно с ним.
 
 ## CI

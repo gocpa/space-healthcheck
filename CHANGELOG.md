@@ -2,6 +2,16 @@
 
 All notable changes to `space-healthcheck` will be documented in this file.
 
+## v2.4.1 - 2026-12-17
+
+### Изменения
+
+- **Список пакетов в секции `composer`** — только важное для прода, 14 вместо 18:
+  - добавлены `guzzlehttp/guzzle`, `phpoffice/phpspreadsheet`, `livewire/livewire` и `fruitcake/laravel-debugbar` (новое имя `barryvdh/laravel-debugbar`);
+  - убраны `laravel/pint`, `laravel/pail`, `laravel/pulse`, `larastan/larastan`, `nunomaduro/larastan`, `barryvdh/laravel-ide-helper`, `tightenco/duster`, `msamgan/laravel-env-keys-checker`.
+
+> ⚠️ Ключи убранных пакетов больше не приходят в ответе `/space/check`.
+
 ## v2.4.0 - 2026-12-17
 
 ### Безопасность
