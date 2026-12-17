@@ -111,9 +111,19 @@ TELEGRAM_API_BASE_URI=https://api.telegram.org
 | `health` | Последние результаты laravel-health |
 | `healthStatus` | Свежесть этих результатов: `ok`, `stale` (старше `GOCPASPACE_HEALTHCHECK_STALE_MINUTES`, по умолчанию 5 минут) или `unavailable`. Сами проверки при `ok` могут быть красными |
 | `runtime` | Версии PHP и Laravel, режим обслуживания, кэш конфига, число невыполненных миграций |
+| `audit` | Итог `gocpaspace:audit`: когда проверяли, число уязвимостей по уровням и список уязвимых пакетов. `null` — ещё не проверяли |
 | `exception` | Текст ошибки, если часть данных собрать не удалось |
 
 Во время `artisan down` эндпоинт отвечает `200` с `runtime.maintenance: true`.
+
+# Аудит пакетов
+
+`php artisan gocpaspace:audit` сверяет установленные пакеты, кроме dev, с базой уязвимостей Packagist — как
+`composer audit --no-dev`, но без самого composer. Итог попадает в ключ `audit` ответа `/space/check`.
+
+В планировщик команду добавлять не нужно, пакет делает это сам. Проверка идёт раз в сутки, а также после
+обновления пакетов или очистки кэша. Стенду нужен доступ к `packagist.org`; наружу уходят только имена
+пакетов, без `gocpa/*`. Отключить: `GOCPASPACE_HEALTHCHECK_AUDIT=false`.
 
 # CI/CD
 

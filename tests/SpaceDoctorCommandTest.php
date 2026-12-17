@@ -37,7 +37,7 @@ it('подтверждает полностью подключённый про�
         ->expectsOutputToContain('секрет принят')
         ->assertSuccessful();
 
-    Http::assertSent(fn (Request $request) => $request->data() === ['deploy' => ['event' => 'doctor']]
+    Http::assertSent(fn (Request $request) => $request->data() === ['app' => ['url' => config('app.url')], 'deploy' => ['event' => 'doctor']]
         && $request->header('x-space-secret-key') === ['mitrofan']);
 });
 
