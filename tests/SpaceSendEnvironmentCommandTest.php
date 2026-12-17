@@ -519,3 +519,14 @@ it('отправляет сообщение не в UTF-8', function () {
 
     expect(sentPayload()['deploy']['message'])->toStartWith('ошибка ');
 });
+
+it('не передаёт секрет по редиректу и считает его ошибкой', function () {
+    Http::fake([
+        WEBHOOK_URL => Http::response('', 302, ['Location' => 'https://evil.example/']),
+        '*' => Http::response(['ok' => true]),
+    ]);
+
+    $this->artisan('gocpaspace:send-environment')->assertFailed();
+
+    Http::assertSentCount(1);
+});

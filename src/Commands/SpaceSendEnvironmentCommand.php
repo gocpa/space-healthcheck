@@ -12,6 +12,7 @@ use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
+use RuntimeException;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 #[AsCommand(
@@ -83,14 +84,22 @@ final class SpaceSendEnvironmentCommand extends Command
         // Тело собирается один раз, до retry(), — во всех попытках уходит одно и то же.
         $payload = $this->buildPayload($event, now()->getTimestamp());
 
-        Http::acceptJson()
+        $response = Http::acceptJson()
             ->timeout(15)
+            // При редиректе на другой хост Guzzle убирает только Authorization и Cookie,
+            // а заголовок с секретом ушёл бы вместе с телом.
+            ->withoutRedirecting()
             ->withHeader('x-space-secret-key', $secretKey)
             // Позиционные аргументы — сигнатура retry(int, int, callable, bool)
             // совпадает во всём диапазоне Laravel 10–13.
             ->retry(self::ATTEMPTS, self::RETRY_DELAY_MS, fn (\Throwable $e): bool => self::shouldRetry($e), true)
             ->post(self::configString('space-healthcheck.webhookUrl') ?: self::DEFAULT_WEBHOOK_URL, $payload)
             ->throw();
+
+        // throw() срабатывает только на 4xx и 5xx.
+        if ($response->redirect()) {
+            throw new RuntimeException(sprintf('вебхук ответил редиректом (HTTP %d), данные не приняты', $response->status()));
+        }
 
         return true;
     }
