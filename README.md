@@ -4,7 +4,21 @@
 [![GitHub Tests Action Status](https://img.shields.io/github/actions/workflow/status/gocpa/space-healthcheck/run-tests.yml?branch=main&label=tests&style=flat-square)](https://github.com/gocpa/space-healthcheck/actions?query=workflow%3Arun-tests+branch%3Amain)
 [![Total Downloads](https://img.shields.io/packagist/dt/gocpa/space-healthcheck.svg?style=flat-square)](https://packagist.org/packages/gocpa/space-healthcheck)
 
-Пакет для мониторинга проектов GoCPA
+Пакет для мониторинга проектов GoCPA: отдаёт порталу состояние стенда (`GET /space/check`) и сообщает
+ему о деплоях (`php artisan gocpaspace:send-environment`).
+
+## Документация
+
+Здесь описан сам пакет. Как подключить мониторинг к проекту целиком — в базе знаний
+(нужен доступ к порталу):
+
+- [Мониторинг здоровья Laravel-проектов GoCPA](https://gocpa.space/faq/developers/items/283) —
+  установка, набор проверок, планировщик, уведомления, чеклист;
+- [Собственные health-проверки проекта](https://gocpa.space/faq/developers/items/282) —
+  что проверять сверх базового набора и как не нагрузить проект.
+
+Проверки выполняет [spatie/laravel-health](https://spatie.be/docs/laravel-health), изменения по версиям —
+в [CHANGELOG](CHANGELOG.md).
 
 ## Установка
 
@@ -31,6 +45,75 @@ WEBSERVER_EXT_PORT=8081
 # Необязательно: адрес вебхука, например для проверки на локальном портале
 GOCPASPACE_HEALTHCHECK_WEBHOOK_URL=https://gocpa.space/api/webhooks/project/environments/update
 ```
+
+Всё ли подключено, проверит команда:
+
+```shell
+php artisan gocpaspace:doctor            # --offline — без обращения к gocpa.space
+```
+
+Она смотрит секрет, коммит, зарегистрированные проверки, команды в планировщике, свежесть результатов
+и принимает ли портал секрет. Деплой при этом не записывается. При неполадках код выхода — `1`.
+
+## Стенд без `.git/`
+
+В docker-образе каталога `.git/` обычно нет. Тогда полный хеш коммита берётся из переменных
+`GOCPASPACE_HEALTHCHECK_GIT_COMMIT`, `GOCPASPACE_HEALTHCHECK_GIT_BRANCH`, `GOCPASPACE_HEALTHCHECK_GIT_TAG`
+либо из файла `REVISION` в корне проекта:
+
+```dockerfile
+ARG GIT_COMMIT
+RUN echo "$GIT_COMMIT" > REVISION
+```
+
+# Базовые проверки и Telegram
+
+Нужен установленный `spatie/laravel-health`.
+
+```php
+use GoCPA\SpaceHealthcheck\Health\BaseChecks;
+use Spatie\Health\Facades\Health;
+
+Health::checks([
+    ...BaseChecks::make(maxConnections: 80, maxDatabaseGb: 30, maxRedisMb: 1000),
+    // свои проверки проекта
+]);
+```
+
+Состав зависит от проекта: Redis, Horizon и очереди проверяются, только если используются, список очередей
+берётся из `config/horizon.php`. `EnvironmentCheck` добавляется, если задано ожидаемое окружение стенда:
+`GOCPASPACE_HEALTHCHECK_EXPECTED_ENV=staging`.
+
+Уведомления в Telegram подключаются в `config/health.php`, сторонний пакет не нужен:
+
+```php
+'notifications' => [
+    GoCPA\SpaceHealthcheck\Health\TelegramNotification::class => [
+        GoCPA\SpaceHealthcheck\Health\TelegramChannel::class,
+    ],
+],
+'only_on_failure' => true,
+```
+
+```ini
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_HEALTH_CHAT_ID=
+TELEGRAM_API_BASE_URI=https://api.telegram.org
+```
+
+Сбой отправки попадает в лог проекта и не мешает сохранить результаты проверок.
+
+# Ответ `/space/check`
+
+| Ключ | Что в нём |
+|---|---|
+| `git`, `composer` | Развёрнутый коммит и версии ключевых пакетов |
+| `health` | Последние результаты laravel-health |
+| `healthStatus` | Свежесть этих результатов: `ok`, `stale` (старше `GOCPASPACE_HEALTHCHECK_STALE_MINUTES`, по умолчанию 5 минут) или `unavailable`. Сами проверки при `ok` могут быть красными |
+| `runtime` | Версии PHP и Laravel, режим обслуживания, кэш конфига, число невыполненных миграций |
+| `exception` | Текст ошибки, если часть данных собрать не удалось |
+
+Во время `artisan down` эндпоинт отвечает `200` с `runtime.maintenance: true`.
 
 # CI/CD
 

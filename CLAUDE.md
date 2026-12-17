@@ -32,6 +32,8 @@ PHPStan на level 9 с `checkOctaneCompatibility` и `checkModelProperties`. `p
 1. **Pull: `GET /space/check`** (`routes/web.php` → `SpaceHealthCheckController`). gocpa.space опрашивает стенд. `EnsureSecretKeyIsValid` отдаёт 403 при отсутствующем секрете в конфиге и 404 (не 401/403) при неверном заголовке `x-space-secret-key` — маскировка эндпоинта, тесты это фиксируют.
 2. **Push: `php artisan gocpaspace:send-environment`** (`SpaceSendEnvironmentCommand`). Запускается после деплоя, POST-ит снимок конфигурации на `https://gocpa.space/api/webhooks/project/environments/update`. Секрет уходит тем же заголовком.
 
+Отдельно стоит `php artisan gocpaspace:doctor` (`SpaceDoctorCommand`): проверяет, всё ли подключено. Секрет сверяется запросом с несуществующим этапом деплоя — портал отвечает 422 и ничего не записывает.
+
 Регистрация всего этого — через `spatie/laravel-package-tools` в `SpaceHealthcheckServiceProvider::configurePackage()`: конфиг, команда и роут подключаются декларативно, `hasRoute('web')` подхватывает `routes/web.php`.
 
 ### Ключевые решения
@@ -43,13 +45,19 @@ PHPStan на level 9 с `checkOctaneCompatibility` и `checkModelProperties`. `p
   - объект коммита ищется во всех каталогах объектов — своём и подключённых через `objects/info/alternates` (`clone --shared`, `--reference`), — сначала loose из `objects/xx/yyy`, иначе из packfile: разбор `.idx` версии 2 (включая 8-байтные смещения для паков больше 2 ГБ) и разворачивание дельт `OFS_DELTA`/`REF_DELTA`. Без этого дата коммита была бы `null` на любом свежем `git clone`, где loose-объектов нет вообще;
   - `.git` как файл (`gitdir: …`) в worktree и submodule, с учётом `commondir`.
 
+  - формат reftable (`Reftable.php`): HEAD, ветки и теги из бинарных таблиц `.git/reftable/`, в worktree у HEAD свой набор таблиц.
+
+  Снаружи коммит берётся через `Revision`: `.git/`, затем `GOCPASPACE_HEALTHCHECK_GIT_*`, затем файл `REVISION`.
+
   Конструктор бросает исключение, если `.git/` отсутствует; контроллер это ловит и кладёт `git.exception` в ответ. Всё остальное деградирует до `null` в отдельном поле, а не роняет разбор.
 
   `ext-zlib` нужен только для распаковки объектов, то есть фактически для даты коммита: ветка, хеш и теги из `packed-refs` — обычный текст. Расширение объявлено в `suggest`, а не в `require`: код проверяет `function_exists()` и без zlib теряет только `date`.
 - **Всё завёрнуто в try/catch — эндпоинт не должен падать.** Контроллер ловит `\Throwable` на верхнем уровне и отдаёт 200 с ключом `exception`. Мониторинг важнее корректной ошибки.
-- **`spatie/laravel-health` — опциональная зависимость** (`suggest`, dev-only). `getHealthData()` резолвит `ResultStore` из контейнера; при отсутствии пакета исключение проглатывается верхним catch.
+- **`spatie/laravel-health` — опциональная зависимость** (`suggest`, dev-only). `HealthResults` резолвит `ResultStore` из контейнера; при отсутствии пакета или сбое хранилища контроллер кладёт текст в `exception`. Классы в `src/Health/` наследуют классы laravel-health, поэтому ссылаться на них из провайдера и обязательных путей нельзя.
+- **`TelegramChannel` не бросает исключений**: `health:check` шлёт уведомление до сохранения результатов, и сбой Telegram оставил бы портал без данных.
+- **`/space/check` доступен во время `artisan down`** — исключение ставит провайдер; в Laravel 10 нет `PreventRequestsDuringMaintenance::except()`, там оно добавляется через `afterResolving`.
 - **Список пакетов в `getComposerInfo()` захардкожен** — версии тянутся через `Composer\InstalledVersions`, отсутствующие дают `null`. Добавление пакета в мониторинг = правка этого массива.
-- **Ответ webhook'а собирается по секциям** (`getAppInfo`, `getMailInfo`, `getDatabaseInfo`, `getQueueInfo`, `getHealthcheckInfo`, `getCloudInfo`); секция horizon дополнительно обёрнута в try/catch и кладёт текст ошибки в `horizon.th`. Форму payload'а потребляет внешний сервис — менять ключи только согласованно с ним.
+- **Ответ webhook'а собирается по секциям** (`getAppInfo`, `getMailInfo`, `getDatabaseInfo`, `getQueueInfo`, `getHealthcheckInfo`, `getCloudInfo`), сбой секции попадает в её `exception`; пароль в `database.database.url` маскируется; секция horizon дополнительно обёрнута в try/catch и кладёт текст ошибки в `horizon.th`. Форму payload'а потребляет внешний сервис — менять ключи только согласованно с ним.
 
 ## CI
 

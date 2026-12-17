@@ -85,7 +85,7 @@ it('отдаёт все секции payload', function () {
 
     Http::assertSent(function (Request $request) {
         expect(array_keys((array) $request->data()))
-            ->toBe(['app', 'mail', 'database', 'queue', 'space-healthcheck', 'cloud', 'git', 'deploy', 'migrations']);
+            ->toBe(['app', 'mail', 'database', 'queue', 'space-healthcheck', 'cloud', 'git', 'deploy', 'migrations', 'runtime']);
 
         return true;
     });
