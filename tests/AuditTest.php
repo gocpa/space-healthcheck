@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use GoCPA\SpaceHealthcheck\Audit;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
@@ -111,3 +112,50 @@ it('сам встаёт в планировщик', function () {
 
     expect(implode("\n", $commands))->toContain('gocpaspace:audit --if-needed');
 });
+
+/** Деплой: кэш очищен, портал принимает отчёт. */
+function fakeDeploy(mixed $packagist): void
+{
+    bindAudit(['acme/a' => '1.0.0.0']);
+    Http::fake([
+        Audit::API_URL => $packagist,
+        'https://gocpa.space/*' => Http::response(['ok' => true]),
+    ]);
+}
+
+it('обновляет итог перед отчётом о завершённом деплое', function (array $options) {
+    fakeDeploy(Http::response(['advisories' => ['acme/a' => [['affectedVersions' => '<2.0', 'severity' => 'high']]]]));
+
+    $this->artisan('gocpaspace:send-environment', $options)->assertSuccessful();
+
+    expect(Http::recorded()->map(fn (array $pair) => parse_url($pair[0]->url(), PHP_URL_HOST))->all())
+        ->toBe(['packagist.org', 'gocpa.space'])
+        ->and(app(Audit::class)->latest()['total'] ?? null)->toBe(1);
+
+    // Итог свежий — второй отчёт в Packagist не ходит.
+    $this->artisan('gocpaspace:send-environment', $options)->assertSuccessful();
+    Http::assertSentCount(3);
+})->with([[[]], [['--event' => 'finished']]]);
+
+it('не запускает аудит на других этапах и когда он отключён', function (string $event, bool $enabled) {
+    fakeDeploy(Http::response(['advisories' => []]));
+    Config::set('space-healthcheck.audit', $enabled);
+
+    $this->artisan('gocpaspace:send-environment', ['--event' => $event])->assertSuccessful();
+
+    Http::assertNotSent(fn (Request $request) => $request->url() === Audit::API_URL);
+    Http::assertSentCount(1);
+})->with([['started', true], ['failed', true], ['finished', false]]);
+
+it('отправляет отчёт, даже если аудит не удался', function (Closure $packagist) {
+    fakeDeploy($packagist);
+
+    $this->artisan('gocpaspace:send-environment')
+        ->expectsOutputToContain('Не удалось проверить пакеты')
+        ->assertSuccessful();
+
+    Http::assertSent(fn (Request $request) => str_starts_with($request->url(), 'https://gocpa.space/'));
+})->with([
+    'ошибка 500' => [fn () => fn () => Http::response('fail', 500)],
+    'таймаут' => [fn () => fn () => throw new ConnectionException('timed out')],
+]);

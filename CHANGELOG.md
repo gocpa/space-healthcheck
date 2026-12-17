@@ -2,6 +2,12 @@
 
 All notable changes to `space-healthcheck` will be documented in this file.
 
+## v2.6.0 - 2026-12-17
+
+### Изменения
+
+- **`gocpaspace:send-environment` обновляет аудит пакетов перед отправкой отчёта** о завершённом деплое (`--event=finished` и запуск без `--event`). Раньше `optimize:clear` при деплое стирал итог, и `/space/check` до часа отдавал `audit: null`. Если итог в кэше свежий, запроса к Packagist нет. Ответа ждём не больше 5 секунд, сбой аудита отправке не мешает. `GOCPASPACE_HEALTHCHECK_AUDIT=false` отключает и этот запуск.
+
 ## v2.5.0 - 2026-12-17
 
 ### Новое

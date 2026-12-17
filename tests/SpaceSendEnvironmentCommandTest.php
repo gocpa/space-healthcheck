@@ -16,6 +16,8 @@ const WEBHOOK_URL = 'https://gocpa.space/api/webhooks/project/environments/updat
 
 beforeEach(function () {
     Config::set('space-healthcheck.secretKey', 'mitrofan');
+    // Аудит перед отчётом ходит в Packagist; он проверяется в AuditTest.
+    Config::set('space-healthcheck.audit', false);
     // Паузы между повторами (2 с) в тестах не ждём.
     Sleep::fake();
 });
