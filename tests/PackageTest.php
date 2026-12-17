@@ -87,3 +87,15 @@ it('has no result without secretKey', function () {
 
     expect(getJson('/space/check')->assertForbidden());
 });
+
+it('не падает на тексте не в UTF-8', function () {
+    $this->mock(Git::class, function (MockInterface $mock) {
+        $mock->shouldReceive('run')->andReturn([
+            'branchName' => "ветка-\xCF\xF0", 'tag' => null, 'hash' => null, 'date' => null,
+        ]);
+    });
+
+    getJson('/space/check', ['x-space-secret-key' => 'mitrofan'])
+        ->assertOk()
+        ->assertJsonPath('git.branchName', "ветка-\u{FFFD}\u{FFFD}");
+});

@@ -6,6 +6,9 @@ namespace GoCPA\SpaceHealthcheck;
 
 use Exception;
 
+/**
+ * @phpstan-import-type RefRecord from Reftable
+ */
 class Git
 {
     private const TYPE_COMMIT = 1;
@@ -42,12 +45,20 @@ class Git
     private ?array $objectDirectories = null;
 
     /**
+     * Ссылки общего каталога, если репозиторий в формате reftable; null — формат обычный.
+     *
+     * @var array<string, RefRecord>|null
+     */
+    private ?array $reftable = null;
+
+    /**
      * @throws Exception
      */
     public function __construct()
     {
         $this->basePath = $this->getBasePath();
         $this->commonPath = $this->getCommonPath();
+        $this->reftable = Reftable::exists($this->commonPath) ? Reftable::read($this->commonPath) : null;
     }
 
     /**
@@ -127,6 +138,10 @@ class Git
     private function readHead(): array
     {
         try {
+            if ($this->reftable !== null) {
+                return $this->readReftableHead($this->reftable);
+            }
+
             $head = @file_get_contents("{$this->basePath}/HEAD");
             if ($head === false) {
                 return [null, null];
@@ -136,12 +151,7 @@ class Git
 
             // В HEAD может стоять ссылка на что угодно из refs/, не только на ветку.
             if (preg_match('/^ref:\s*(\S+)$/m', $head, $matches) === 1) {
-                $ref = $matches[1];
-                $branch = str_starts_with($ref, 'refs/heads/')
-                    ? substr($ref, strlen('refs/heads/'))
-                    : null;
-
-                return [$branch, $this->resolveRef($ref)];
+                return [$this->branchName($matches[1]), $this->resolveRef($matches[1])];
             }
 
             if ($this->isCommitHash($head)) {
@@ -155,6 +165,33 @@ class Git
     }
 
     /**
+     * В worktree свой HEAD лежит в собственных таблицах, остальные ссылки — в общих.
+     *
+     * @param  array<string, RefRecord>  $refs
+     * @return array{0: ?string, 1: ?string} [branch, hash]
+     */
+    private function readReftableHead(array $refs): array
+    {
+        if ($this->basePath !== $this->commonPath) {
+            $refs = Reftable::read($this->basePath);
+        }
+
+        $head = $refs['HEAD'] ?? null;
+        if ($head === null) {
+            return [null, null];
+        }
+
+        return $head['target'] !== null
+            ? [$this->branchName($head['target']), $this->resolveRef($head['target'])]
+            : [null, $head['hash']];
+    }
+
+    private function branchName(string $ref): ?string
+    {
+        return str_starts_with($ref, 'refs/heads/') ? substr($ref, strlen('refs/heads/')) : null;
+    }
+
+    /**
      * Ищет хеш ссылки сначала среди loose-файлов, затем в packed-refs:
      * после git clone / git gc файла refs/heads/<branch> может не быть.
      * Аннотированный тег разворачивается до коммита.
@@ -162,6 +199,15 @@ class Git
     private function resolveRef(string $ref): ?string
     {
         try {
+            if ($this->reftable !== null) {
+                $record = $this->reftable[$ref] ?? null;
+                if ($record === null || $record['hash'] === null) {
+                    return null;
+                }
+
+                return $record['peeled'] ?? $this->peel($record['hash']);
+            }
+
             $refFile = "{$this->commonPath}/{$ref}";
             if (is_file($refFile)) {
                 $hash = trim((string) file_get_contents($refFile));
@@ -218,10 +264,12 @@ class Git
     private function findTag(string $commitHash): ?string
     {
         try {
-            $names = array_merge(
-                $this->findPackedTags($commitHash),
-                $this->findLooseTags($commitHash)
-            );
+            $names = $this->reftable !== null
+                ? $this->findReftableTags($this->reftable, $commitHash)
+                : array_merge(
+                    $this->findPackedTags($commitHash),
+                    $this->findLooseTags($commitHash)
+                );
 
             if ($names === []) {
                 return null;
@@ -235,6 +283,22 @@ class Git
         }
 
         return null;
+    }
+
+    /**
+     * @param  array<string, RefRecord>  $refs
+     * @return list<string>
+     */
+    private function findReftableTags(array $refs, string $commitHash): array
+    {
+        $names = [];
+        foreach ($refs as $ref => $record) {
+            if (str_starts_with($ref, 'refs/tags/') && ($record['peeled'] ?? $record['hash']) === $commitHash) {
+                $names[] = substr($ref, strlen('refs/tags/'));
+            }
+        }
+
+        return $names;
     }
 
     /** @return list<string> */
