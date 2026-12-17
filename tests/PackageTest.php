@@ -99,3 +99,61 @@ it('не падает на тексте не в UTF-8', function () {
         ->assertOk()
         ->assertJsonPath('git.branchName', "ветка-\u{FFFD}\u{FFFD}");
 });
+
+it('сообщает о свежести результатов health', function (int $age, string $status) {
+    $this->freezeSecond();
+    $finishedAt = now()->getTimestamp() - $age;
+    $this->mock(ResultStore::class, function (MockInterface $mock) use ($finishedAt) {
+        $results = Mockery::mock(StoredCheckResults::class);
+        $results->shouldReceive('toJson')->andReturn(json_encode(['finishedAt' => $finishedAt, 'checkResults' => []]));
+        $mock->shouldReceive('latestResults')->andReturn($results);
+    });
+
+    getJson('/space/check', ['x-space-secret-key' => 'mitrofan'])
+        ->assertJsonPath('healthStatus', ['status' => $status, 'finishedAt' => $finishedAt, 'ageSeconds' => $age]);
+})->with([[60, 'ok'], [301, 'stale']]);
+
+it('помечает результаты health недоступными при сбое базы', function () {
+    app()->bind(ResultStore::class, fn () => throw new PDOException('нет базы'));
+
+    getJson('/space/check', ['x-space-secret-key' => 'mitrofan'])
+        ->assertOk()
+        ->assertJsonPath('exception', 'нет базы')
+        ->assertJsonPath('healthStatus.status', 'unavailable')
+        ->assertJsonPath('runtime.pendingMigrations', null)
+        ->assertJsonPath('runtime.php', PHP_VERSION);
+});
+
+it('считает невыполненные миграции', function () {
+    config()->set('database.default', 'testing');
+    config()->set('database.connections.testing', ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
+    $directory = sys_get_temp_dir().'/space-healthcheck-migrations-'.bin2hex(random_bytes(6));
+    mkdir($directory);
+    touch($directory.'/2026_01_01_000000_first.php');
+    touch($directory.'/2026_01_02_000000_second.php');
+    app()->useDatabasePath($directory.'/none');
+    app('migrator')->path($directory);
+    app('migrator')->getRepository()->createRepository();
+    app('migrator')->getRepository()->log('2026_01_01_000000_first', 1);
+
+    try {
+        getJson('/space/check', ['x-space-secret-key' => 'mitrofan'])->assertJsonPath('runtime.pendingMigrations', 1);
+    } finally {
+        array_map('unlink', glob($directory.'/*'));
+        rmdir($directory);
+    }
+});
+
+it('отвечает в режиме обслуживания', function () {
+    $this->artisan('down');
+
+    try {
+        getJson('/space/check', ['x-space-secret-key' => 'mitrofan'])
+            ->assertOk()
+            ->assertJsonPath('runtime.maintenance', true);
+        getJson('/space/check')->assertNotFound();
+        getJson('/other')->assertStatus(503);
+    } finally {
+        $this->artisan('up');
+    }
+});

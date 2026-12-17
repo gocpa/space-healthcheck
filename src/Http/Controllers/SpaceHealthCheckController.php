@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace GoCPA\SpaceHealthcheck\Http\Controllers;
 
 use Composer\InstalledVersions;
-use GoCPA\SpaceHealthcheck\Git;
+use GoCPA\SpaceHealthcheck\HealthResults;
+use GoCPA\SpaceHealthcheck\Revision;
+use GoCPA\SpaceHealthcheck\Runtime;
 use Illuminate\Http\JsonResponse;
 use OutOfBoundsException;
-use Spatie\Health\ResultStores\ResultStore;
+use PDOException;
 
 class SpaceHealthCheckController
 {
@@ -19,9 +21,6 @@ class SpaceHealthCheckController
     {
         $result = [];
         try {
-            // Порядок важен: getHealthData() — единственная секция, которая может
-            // бросить (spatie/laravel-health опционален), поэтому она идёт последней.
-            // Иначе верхний catch обрубает всё, что присваивается после неё.
             $result['generatedAt'] = now()->timestamp;
             $result['environment'] = config('app.env');
             $result['name'] = config('app.name');
@@ -29,7 +28,7 @@ class SpaceHealthCheckController
             $result['debug'] = config('app.debug');
             $result['git'] = $this->getGitInfo();
             $result['composer'] = $this->getComposerInfo();
-            $result['health'] = $this->getHealthData();
+            $result += $this->getHealthInfo();
         } catch (\Throwable $th) {
             $result['exception'] = $th->getMessage();
         }
@@ -43,7 +42,7 @@ class SpaceHealthCheckController
     private function getGitInfo(): array
     {
         try {
-            return app(Git::class)->run();
+            return app(Revision::class)->run();
         } catch (\Throwable $th) {
             return [
                 'exception' => $th->getMessage(),
@@ -93,17 +92,30 @@ class SpaceHealthCheckController
         }
     }
 
-    /** @return array<array-key, mixed>|null */
-    private function getHealthData(): ?array
+    /**
+     * spatie/laravel-health опционален, а его хранилище обычно в базе: сбой здесь
+     * попадает в exception, остальные секции остаются на месте.
+     *
+     * @return array<string, mixed>
+     */
+    private function getHealthInfo(): array
     {
-        $latestResults = app(ResultStore::class)->latestResults();
+        $results = app(HealthResults::class);
+        $info = [];
+        $health = null;
+        $databaseAvailable = true;
 
-        if (is_null($latestResults)) {
-            return null;
+        try {
+            $health = $results->latest();
+            $info['health'] = $health;
+        } catch (\Throwable $th) {
+            $info['exception'] = $th->getMessage();
+            $databaseAvailable = ! $th instanceof PDOException;
         }
 
-        $result = json_decode($latestResults->toJson(), true);
+        $info['healthStatus'] = $results->status($health);
+        $info['runtime'] = app(Runtime::class)->run($databaseAvailable);
 
-        return is_array($result) ? $result : null;
+        return $info;
     }
 }

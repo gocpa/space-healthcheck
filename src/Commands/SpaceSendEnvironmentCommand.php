@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace GoCPA\SpaceHealthcheck\Commands;
 
-use GoCPA\SpaceHealthcheck\Git;
+use GoCPA\SpaceHealthcheck\Portal;
+use GoCPA\SpaceHealthcheck\Revision;
+use GoCPA\SpaceHealthcheck\Runtime;
 use Illuminate\Console\Command;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
 use RuntimeException;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -21,7 +22,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
 )]
 final class SpaceSendEnvironmentCommand extends Command
 {
-    public const DEFAULT_WEBHOOK_URL = 'https://gocpa.space/api/webhooks/project/environments/update';
+    public const DEFAULT_WEBHOOK_URL = Portal::DEFAULT_WEBHOOK_URL;
 
     /** Этапы деплоя; без --event команда сообщает о завершённом деплое, как раньше. */
     public const EVENTS = ['started', 'finished', 'failed'];
@@ -84,16 +85,11 @@ final class SpaceSendEnvironmentCommand extends Command
         // Тело собирается один раз, до retry(), — во всех попытках уходит одно и то же.
         $payload = $this->buildPayload($event, now()->getTimestamp());
 
-        $response = Http::acceptJson()
-            ->timeout(15)
-            // При редиректе на другой хост Guzzle убирает только Authorization и Cookie,
-            // а заголовок с секретом ушёл бы вместе с телом.
-            ->withoutRedirecting()
-            ->withHeader('x-space-secret-key', $secretKey)
+        $response = Portal::request($secretKey)
             // Позиционные аргументы — сигнатура retry(int, int, callable, bool)
             // совпадает во всём диапазоне Laravel 10–13.
             ->retry(self::ATTEMPTS, self::RETRY_DELAY_MS, fn (\Throwable $e): bool => self::shouldRetry($e), true)
-            ->post(self::configString('space-healthcheck.webhookUrl') ?: self::DEFAULT_WEBHOOK_URL, $payload)
+            ->post(Portal::webhookUrl(), $payload)
             ->throw();
 
         // throw() срабатывает только на 4xx и 5xx.
@@ -137,6 +133,7 @@ final class SpaceSendEnvironmentCommand extends Command
             'git' => $this->getGitInfo(),
             'deploy' => $this->getDeployInfo($event, $sentAt),
             'migrations' => $this->getMigrationsInfo(),
+            'runtime' => $this->section(fn (): array => app(Runtime::class)->run()),
         ]);
     }
 
@@ -179,7 +176,7 @@ final class SpaceSendEnvironmentCommand extends Command
     protected function getGitInfo(): array
     {
         try {
-            return app(Git::class)->run();
+            return app(Revision::class)->run();
         } catch (\Throwable $th) {
             return ['exception' => $th->getMessage()];
         }
@@ -198,19 +195,9 @@ final class SpaceSendEnvironmentCommand extends Command
             // Инициатора не угадываем: владелец процесса — не тот, кто запустил деплой.
             'by' => $this->stringOption('by'),
             'message' => $message !== null ? mb_substr($message, 0, self::MESSAGE_LIMIT) : null,
-            'maintenance' => $this->isDownForMaintenance(),
+            'maintenance' => app(Runtime::class)->isDownForMaintenance(),
             'sentAt' => $sentAt,
         ];
-    }
-
-    /** null — состояние узнать не удалось (например, недоступен cache-драйвер режима обслуживания). */
-    private function isDownForMaintenance(): ?bool
-    {
-        try {
-            return app()->isDownForMaintenance();
-        } catch (\Throwable) {
-            return null;
-        }
     }
 
     /**
