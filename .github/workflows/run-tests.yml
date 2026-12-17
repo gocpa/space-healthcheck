@@ -11,6 +11,9 @@ on:
   # Вызывается из release-tests.yml, чтобы тег проверялся той же матрицей
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -48,10 +51,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: ${{ matrix.php }}
           extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv, imagick, fileinfo
@@ -102,14 +105,14 @@ jobs:
     name: "Laravel ${{ matrix.laravel }} on PHP${{ matrix.php }}"
     steps:
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: ${{ matrix.php }}
           extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, sqlite, pdo_sqlite, bcmath, soap, intl, gd, exif, iconv, imagick, fileinfo
           coverage: none
 
       - name: Checkout package
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: package
 
@@ -147,21 +150,25 @@ jobs:
 
       - name: Make request to get health
         id: testRequest
-        uses: fjogeleit/http-request-action@v2
+        uses: fjogeleit/http-request-action@f98bb26551cd1af7d3eb2674578a80754ece88db # v2.0.1
         with:
           url: "http://127.0.0.1:8000/space/check"
           method: 'GET'
           customHeaders: '{"Content-Type": "application/json", "x-space-secret-key": "${{ env.GOCPASPACE_HEALTHCHECK_SECRET }}"}'
           retry: 10
 
+      # Ответ передаётся через env: подстановка ${{ }} прямо в скрипт выполнила бы
+      # shell-команды, окажись они в ответе.
       - name: Show Response
-        run: |
-          echo "::debug::${{ fromJson(steps.testRequest.outputs.response).generatedAt }}"
-          echo ${{ steps.testRequest.outputs.response }}
+        env:
+          RESPONSE: ${{ steps.testRequest.outputs.response }}
+        run: printf '%s\n' "$RESPONSE"
 
       - name: Assert Response
+        env:
+          RESPONSE: ${{ steps.testRequest.outputs.response }}
         run: |
-          echo '${{ steps.testRequest.outputs.response }}' > response.json
+          printf '%s' "$RESPONSE" > response.json
           jq -e '.exception == null' response.json > /dev/null \
             || (echo "::error::эндпоинт вернул exception" && jq . response.json && exit 1)
           for key in generatedAt name env debug git composer; do
