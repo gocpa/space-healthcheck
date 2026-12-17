@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace GoCPA\SpaceHealthcheck\Commands;
 
+use GoCPA\SpaceHealthcheck\Audit;
 use GoCPA\SpaceHealthcheck\Health\TelegramNotification;
 use GoCPA\SpaceHealthcheck\HealthResults;
 use GoCPA\SpaceHealthcheck\Portal;
@@ -40,6 +41,8 @@ final class SpaceDoctorCommand extends Command
         } else {
             $this->problem('spatie/laravel-health', 'не установлен, портал не увидит результаты проверок');
         }
+
+        $this->checkAudit();
 
         if ($secret !== '' && ! $this->option('offline')) {
             $this->checkPortal($secret);
@@ -86,6 +89,17 @@ final class SpaceDoctorCommand extends Command
         $hash === null
             ? $this->warning('Коммит', 'не определён: нет .git/, GOCPASPACE_HEALTHCHECK_GIT_COMMIT и файла REVISION')
             : $this->ok('Коммит', $hash);
+    }
+
+    private function checkAudit(): void
+    {
+        $report = app(Audit::class)->latest();
+
+        match (true) {
+            $report === null => $this->warning('Аудит пакетов', 'ещё не выполнялся, см. gocpaspace:audit'),
+            $report['total'] > 0 => $this->warning('Аудит пакетов', "уязвимостей: {$report['total']}"),
+            default => $this->ok('Аудит пакетов', 'уязвимостей нет'),
+        };
     }
 
     private function checkHealth(Health $health): void
@@ -168,7 +182,11 @@ final class SpaceDoctorCommand extends Command
     {
         try {
             $status = Portal::request($secret)
-                ->post(Portal::webhookUrl(), ['deploy' => ['event' => 'doctor']])
+                ->post(Portal::webhookUrl(), [
+                    // По адресу портал находит стенд и его ключ.
+                    'app' => ['url' => self::configValue('app.url')],
+                    'deploy' => ['event' => 'doctor'],
+                ])
                 ->status();
         } catch (\Throwable $th) {
             $this->problem('Портал', 'недоступен: '.$th->getMessage());

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace GoCPA\SpaceHealthcheck\Http\Controllers;
 
 use Composer\InstalledVersions;
+use GoCPA\SpaceHealthcheck\Audit;
 use GoCPA\SpaceHealthcheck\HealthResults;
 use GoCPA\SpaceHealthcheck\Revision;
 use GoCPA\SpaceHealthcheck\Runtime;
@@ -29,6 +30,7 @@ class SpaceHealthCheckController
             $result['git'] = $this->getGitInfo();
             $result['composer'] = $this->getComposerInfo();
             $result += $this->getHealthInfo();
+            $result['audit'] = app(Audit::class)->latest();
         } catch (\Throwable $th) {
             $result['exception'] = $th->getMessage();
         }

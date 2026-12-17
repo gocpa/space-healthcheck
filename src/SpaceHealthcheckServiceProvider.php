@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace GoCPA\SpaceHealthcheck;
 
+use GoCPA\SpaceHealthcheck\Commands\SpaceAuditCommand;
 use GoCPA\SpaceHealthcheck\Commands\SpaceDoctorCommand;
 use GoCPA\SpaceHealthcheck\Commands\SpaceSendEnvironmentCommand;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Http\Middleware\PreventRequestsDuringMaintenance;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
@@ -24,13 +26,33 @@ class SpaceHealthcheckServiceProvider extends PackageServiceProvider
         $package
             ->name('space-healthcheck')
             ->hasConfigFile('space-healthcheck')
-            ->hasCommands(SpaceSendEnvironmentCommand::class, SpaceDoctorCommand::class)
+            ->hasCommands(SpaceSendEnvironmentCommand::class, SpaceDoctorCommand::class, SpaceAuditCommand::class)
             ->hasRoute('web');
     }
 
     public function packageBooted(): void
     {
         $this->keepCheckAvailableDuringMaintenance();
+        $this->scheduleAudit();
+    }
+
+    /**
+     * Запуск раз в час, а сама проверка — раз в сутки: так итог быстро появляется снова
+     * после обновления пакетов и очистки кэша при деплое.
+     */
+    private function scheduleAudit(): void
+    {
+        if (! $this->app->runningInConsole() || ! config('space-healthcheck.audit')) {
+            return;
+        }
+
+        $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
+            // Минута своя у каждого стенда, чтобы не приходить в Packagist всем сразу.
+            $url = config('app.url');
+            $schedule->command('gocpaspace:audit --if-needed')
+                ->hourlyAt(abs(crc32(is_string($url) ? $url : '') % 60))
+                ->runInBackground();
+        });
     }
 
     /**

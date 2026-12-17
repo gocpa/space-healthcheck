@@ -34,6 +34,8 @@ PHPStan на level 9 с `checkOctaneCompatibility` и `checkModelProperties`. `p
 
 Отдельно стоит `php artisan gocpaspace:doctor` (`SpaceDoctorCommand`): проверяет, всё ли подключено. Секрет сверяется запросом с несуществующим этапом деплоя — портал отвечает 422 и ничего не записывает.
 
+`php artisan gocpaspace:audit` (`SpaceAuditCommand`, `Audit`) ищет уязвимости установленных пакетов через API Packagist. Планировщик ставит провайдер; итог лежит в кэше, `/space/check` только читает его и наружу не ходит.
+
 Регистрация всего этого — через `spatie/laravel-package-tools` в `SpaceHealthcheckServiceProvider::configurePackage()`: конфиг, команда и роут подключаются декларативно, `hasRoute('web')` подхватывает `routes/web.php`.
 
 ### Ключевые решения

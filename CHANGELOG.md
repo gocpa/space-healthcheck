@@ -2,10 +2,16 @@
 
 All notable changes to `space-healthcheck` will be documented in this file.
 
-## v2.4.1 - 2026-12-17
+## v2.5.0 - 2026-12-17
+
+### Новое
+
+- **`gocpaspace:audit` и ключ `audit` в `/space/check`** — известные уязвимости установленных пакетов по базе Packagist. Запускается планировщиком раз в сутки, а также после обновления пакетов. Стенду нужен доступ к `packagist.org`, отключается через `GOCPASPACE_HEALTHCHECK_AUDIT=false`.
+- Новая зависимость — `composer/semver`.
 
 ### Изменения
 
+- `gocpaspace:doctor` передаёт порталу адрес стенда, чтобы тот мог сверить ключ этого стенда, и показывает итог аудита.
 - **Список пакетов в секции `composer`** — только важное для прода, 14 вместо 18:
   - добавлены `guzzlehttp/guzzle`, `phpoffice/phpspreadsheet`, `livewire/livewire` и `fruitcake/laravel-debugbar` (новое имя `barryvdh/laravel-debugbar`);
   - убраны `laravel/pint`, `laravel/pail`, `laravel/pulse`, `larastan/larastan`, `nunomaduro/larastan`, `barryvdh/laravel-ide-helper`, `tightenco/duster`, `msamgan/laravel-env-keys-checker`.
