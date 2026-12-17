@@ -32,6 +32,8 @@ final class Audit
 
     private const FRESH_SECONDS = 86400;
 
+    private const TIMEOUT_SECONDS = 15;
+
     /** От самой опасной. */
     private const SEVERITIES = ['critical', 'high', 'medium', 'low', 'unknown'];
 
@@ -47,16 +49,17 @@ final class Audit
     /**
      * Сверяется с базой Packagist и запоминает итог.
      *
+     * @param  int  $timeout  сколько секунд ждать ответа Packagist
      * @return AuditReport
      *
      * @throws \Throwable если база недоступна: прежний итог тогда остаётся
      */
-    public function run(): array
+    public function run(int $timeout = self::TIMEOUT_SECONDS): array
     {
         $packages = [];
         $severities = array_fill_keys(self::SEVERITIES, 0);
 
-        foreach ($this->fetchAdvisories() as $name => $advisories) {
+        foreach ($this->fetchAdvisories($timeout) as $name => $advisories) {
             $version = $this->packages[$name] ?? null;
             if ($version === null || ! is_array($advisories)) {
                 continue;
@@ -136,7 +139,7 @@ final class Audit
     }
 
     /** @return array<string, mixed> */
-    private function fetchAdvisories(): array
+    private function fetchAdvisories(int $timeout): array
     {
         if ($this->packages === []) {
             return [];
@@ -144,7 +147,7 @@ final class Audit
 
         $advisories = Http::acceptJson()
             ->asForm()
-            ->timeout(15)
+            ->timeout($timeout)
             ->post(self::API_URL, ['packages' => array_keys($this->packages)])
             ->throw()
             ->json('advisories');

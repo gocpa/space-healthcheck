@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace GoCPA\SpaceHealthcheck\Commands;
 
+use GoCPA\SpaceHealthcheck\Audit;
 use GoCPA\SpaceHealthcheck\Portal;
 use GoCPA\SpaceHealthcheck\Revision;
 use GoCPA\SpaceHealthcheck\Runtime;
@@ -35,6 +36,9 @@ final class SpaceSendEnvironmentCommand extends Command
     private const MESSAGE_LIMIT = 2000;
 
     private const MIGRATIONS_LIMIT = 100;
+
+    /** Отчёт о деплое ждёт аудит не дольше этого. */
+    private const AUDIT_TIMEOUT = 5;
 
     /** @var string */
     protected $signature = 'gocpaspace:send-environment
@@ -82,6 +86,10 @@ final class SpaceSendEnvironmentCommand extends Command
             return false;
         }
 
+        if ($event === 'finished') {
+            $this->refreshAudit();
+        }
+
         // Тело собирается один раз, до retry(), — во всех попытках уходит одно и то же.
         $payload = $this->buildPayload($event, now()->getTimestamp());
 
@@ -98,6 +106,27 @@ final class SpaceSendEnvironmentCommand extends Command
         }
 
         return true;
+    }
+
+    /**
+     * optimize:clear при деплое очищает кэш вместе с итогом аудита, и без этого
+     * /space/check отдавал бы audit: null до следующего запуска планировщика.
+     * Сбой аудита отправке отчёта не мешает.
+     */
+    private function refreshAudit(): void
+    {
+        if (! config('space-healthcheck.audit')) {
+            return;
+        }
+
+        try {
+            $audit = app(Audit::class);
+            if (! $audit->isFresh()) {
+                $audit->run(self::AUDIT_TIMEOUT);
+            }
+        } catch (\Throwable $th) {
+            $this->warn('⚠️ Не удалось проверить пакеты на уязвимости: '.$th->getMessage());
+        }
     }
 
     /**
