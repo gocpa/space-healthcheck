@@ -53,25 +53,23 @@ class SpaceHealthCheckController
     /** @return array<string,string|null> */
     private function getComposerInfo(): array
     {
+        // Только то, что влияет на безопасность и работу прода, либо то, чему на проде
+        // не место (debugbar, telescope). Линтеры и прочие dev-инструменты сюда не входят.
         $packages = [
             'barryvdh/laravel-debugbar',
-            'barryvdh/laravel-ide-helper',
+            'fruitcake/laravel-debugbar', // новое имя barryvdh/laravel-debugbar
             'gocpa/laravel-request-time-logger',
             'gocpa/space-healthcheck',
             'gocpa/vulnerability-scanner-honeypot',
-            'larastan/larastan',
+            'guzzlehttp/guzzle',
             'laravel/framework',
             'laravel/horizon',
-            'laravel/pail',
-            'laravel/pint',
-            'laravel/pulse',
             'laravel/telescope',
-            'msamgan/laravel-env-keys-checker',
-            'nunomaduro/larastan',
+            'livewire/livewire',
             'opcodesio/log-viewer',
+            'phpoffice/phpspreadsheet',
             'sentry/sentry-laravel',
             'spatie/laravel-health',
-            'tightenco/duster',
         ];
 
         $composerInfo = [];
