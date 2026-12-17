@@ -34,7 +34,9 @@ class SpaceHealthCheckController
             $result['exception'] = $th->getMessage();
         }
 
-        return new JsonResponse($result);
+        // Имя ветки или текст ошибки могут быть не в UTF-8: такие байты заменяются,
+        // а то, что не кодируется совсем, становится null — ответ не падает в 500.
+        return new JsonResponse($result, options: JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
     }
 
     /** @return array<string, string|int|null> */

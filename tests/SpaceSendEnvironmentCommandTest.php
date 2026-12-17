@@ -443,3 +443,79 @@ it('кладёт migrations.exception, если таблицы нет, и всё
         ->and($migrations)->not->toHaveKey('items')
         ->and($migrations['exception'])->toContain('no such table: migrations');
 });
+
+it('скрывает пароль в url базы и берёт параметры из него', function (string $url, string $expected) {
+    fakeWebhook();
+    Config::set('database.default', 'mysql');
+    Config::set('database.connections.mysql', [
+        'driver' => 'mysql',
+        'url' => $url,
+        'host' => '127.0.0.1',
+        'port' => '3306',
+        'database' => 'laravel',
+        'username' => 'root',
+    ]);
+    // Секция migrations не должна ходить в несуществующую базу.
+    DB::shouldReceive('connection')->andThrow(new RuntimeException('нет базы'));
+
+    $this->artisan('gocpaspace:send-environment')->assertSuccessful();
+
+    expect(Http::recorded()[0][0]->body())->not->toContain('S3cret');
+    expect(sentPayload()['database']['database'])->toBe([
+        'url' => $expected,
+        'host' => 'db.local',
+        'port' => '3307',
+        'database' => 'app',
+        'username' => 'user',
+    ]);
+})->with([
+    'обычный' => ['mysql://user:S3cret@db.local:3307/app', 'mysql://user:***@db.local:3307/app'],
+    'с закодированной @' => ['mysql://user:S3cret%40x@db.local:3307/app', 'mysql://user:***@db.local:3307/app'],
+    'в параметрах' => ['mysql://user@db.local:3307/app?password=S3cret', 'mysql://user@db.local:3307/app?password=***'],
+]);
+
+it('скрывает пароль, даже если url не разобрать', function () {
+    fakeWebhook();
+    Config::set('database.default', 'mysql');
+    Config::set('database.connections.mysql', ['driver' => 'mysql', 'url' => 'mysql://user:S3cret/a@b@db.local:port/app']);
+    DB::shouldReceive('connection')->andThrow(new RuntimeException('нет базы'));
+
+    $this->artisan('gocpaspace:send-environment')->assertSuccessful();
+
+    expect(sentPayload()['database']['database']['url'])->toBe('mysql://user:***@db.local:port/app');
+});
+
+it('отправляет хосты базы, заданные списком', function (array $connection, string $host) {
+    fakeWebhook();
+    Config::set('database.default', 'mysql');
+    Config::set('database.connections.mysql', ['driver' => 'mysql', ...$connection]);
+    DB::shouldReceive('connection')->andThrow(new RuntimeException('нет базы'));
+
+    $this->artisan('gocpaspace:send-environment')->assertSuccessful();
+
+    expect(sentPayload()['database']['database']['host'])->toBe($host);
+})->with([
+    'host списком' => [['host' => ['10.0.0.1', '10.0.0.2']], '10.0.0.1,10.0.0.2'],
+    'read/write' => [['read' => ['host' => ['10.0.0.2']], 'write' => ['host' => ['10.0.0.1']]], '10.0.0.1'],
+]);
+
+it('при ошибке в одной секции отправляет остальные', function () {
+    fakeWebhook();
+    Config::set('mail.default', ['не строка']);
+
+    $this->artisan('gocpaspace:send-environment')->assertSuccessful();
+
+    $payload = sentPayload();
+    expect($payload['mail'])->toHaveKey('exception')
+        ->and($payload['app']['name'])->toBe(config('app.name'))
+        ->and($payload['deploy']['event'])->toBe('finished');
+});
+
+it('отправляет сообщение не в UTF-8', function () {
+    fakeWebhook();
+
+    $this->artisan('gocpaspace:send-environment', ['--event' => 'failed', '--message' => "ошибка \xCF\xF0"])
+        ->assertSuccessful();
+
+    expect(sentPayload()['deploy']['message'])->toStartWith('ошибка ');
+});

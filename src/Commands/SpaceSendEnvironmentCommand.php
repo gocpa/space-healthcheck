@@ -8,6 +8,7 @@ use GoCPA\SpaceHealthcheck\Git;
 use Illuminate\Console\Command;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
@@ -116,18 +117,49 @@ final class SpaceSendEnvironmentCommand extends Command
     /** @return array<string, mixed> */
     protected function buildPayload(string $event, int $sentAt): array
     {
-        return [
+        return self::toValidUtf8([
             // Порядок и ключи старых секций не менять — их читает портал.
-            'app' => $this->getAppInfo(),
-            'mail' => $this->getMailInfo(),
-            'database' => $this->getDatabaseInfo(),
-            'queue' => $this->getQueueInfo(),
-            'space-healthcheck' => $this->getHealthcheckInfo(),
-            'cloud' => $this->getCloudInfo(),
+            'app' => $this->section(fn (): array => $this->getAppInfo()),
+            'mail' => $this->section(fn (): array => $this->getMailInfo()),
+            'database' => $this->section(fn (): array => $this->getDatabaseInfo()),
+            'queue' => $this->section(fn (): array => $this->getQueueInfo()),
+            'space-healthcheck' => $this->section(fn (): array => $this->getHealthcheckInfo()),
+            'cloud' => $this->section(fn (): array => $this->getCloudInfo()),
             'git' => $this->getGitInfo(),
             'deploy' => $this->getDeployInfo($event, $sentAt),
             'migrations' => $this->getMigrationsInfo(),
-        ];
+        ]);
+    }
+
+    /**
+     * Нестандартный конфиг портит одну секцию, а не отправку целиком:
+     * отчёт о деплое важнее полноты снимка.
+     *
+     * @param  \Closure(): array<string, mixed>  $build
+     * @return array<string, mixed>
+     */
+    private function section(\Closure $build): array
+    {
+        try {
+            return $build();
+        } catch (\Throwable $th) {
+            return ['exception' => $th->getMessage()];
+        }
+    }
+
+    /**
+     * HTTP-клиент не кодирует в JSON строки не в UTF-8 (имя ветки, текст ошибки),
+     * поэтому такие байты заменяются заранее.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private static function toValidUtf8(array $payload): array
+    {
+        $json = (string) json_encode($payload, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+
+        /** @var array<string, mixed> */
+        return json_decode($json, true, 512, JSON_THROW_ON_ERROR);
     }
 
     /**
@@ -242,12 +274,16 @@ final class SpaceSendEnvironmentCommand extends Command
         $databases = self::configArray('database.connections');
 
         $database = [];
-        if (array_key_exists($defaultDb, $databases)) {
-            $database['url'] = self::configString('database.connections.'.$defaultDb.'.url');
-            $database['host'] = self::configString('database.connections.'.$defaultDb.'.host');
-            $database['port'] = self::configString('database.connections.'.$defaultDb.'.port');
-            $database['database'] = self::configString('database.connections.'.$defaultDb.'.database');
-            $database['username'] = self::configString('database.connections.'.$defaultDb.'.username');
+        $connection = $databases[$defaultDb] ?? null;
+        if (is_array($connection)) {
+            $url = self::toText($connection['url'] ?? null);
+            $connection = self::resolveConnection($connection);
+
+            $database['url'] = self::maskUrlPassword($url);
+            $database['host'] = self::toText($connection['host'] ?? null);
+            $database['port'] = self::toText($connection['port'] ?? null);
+            $database['database'] = self::toText($connection['database'] ?? null);
+            $database['username'] = self::toText($connection['username'] ?? null);
         }
 
         return [
@@ -259,6 +295,50 @@ final class SpaceSendEnvironmentCommand extends Command
                 'port' => self::configString('database.redis.default.port'),
             ],
         ];
+    }
+
+    /**
+     * Параметры, с которыми подключится сам Laravel: значения из url перекрывают
+     * отдельные ключи, а при разделении read/write хост берётся из write.
+     *
+     * @param  array<array-key, mixed>  $connection
+     * @return array<array-key, mixed>
+     */
+    private static function resolveConnection(array $connection): array
+    {
+        try {
+            $connection = (new ConfigurationUrlParser)->parseConfiguration($connection);
+        } catch (\Throwable) {
+            // Нечитаемый url: остаются отдельные ключи.
+        }
+
+        foreach (['write', 'read'] as $role) {
+            if (! isset($connection['host']) && is_array($connection[$role] ?? null)) {
+                $connection['host'] = $connection[$role]['host'] ?? null;
+            }
+        }
+
+        return $connection;
+    }
+
+    /** Пароль в портал не уходит ни из user:password@, ни из параметров запроса. */
+    private static function maskUrlPassword(string $url): string
+    {
+        // До последней @: в незакодированном пароле могут быть и @, и /.
+        $masked = preg_replace('~^([^:/?#]+://[^:/@]*):.*@~s', '$1:***@', $url);
+        $masked = preg_replace('~([?&;](?:password|passwd|pwd|pass)=)[^&;]*~i', '$1***', $masked ?? '');
+
+        return $masked ?? '';
+    }
+
+    /** Хост может быть списком: Laravel выбирает из него случайный. */
+    private static function toText(mixed $value): string
+    {
+        if (is_array($value)) {
+            return implode(',', array_map(self::toText(...), $value));
+        }
+
+        return is_string($value) || is_int($value) || is_float($value) ? (string) $value : '';
     }
 
     /** @return array{driver: string, horizon: array<string, mixed>} */

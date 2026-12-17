@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use GoCPA\SpaceHealthcheck\Git;
+use GoCPA\SpaceHealthcheck\Reftable;
 
 /**
  * Фикстуры создаются настоящим git — сам пакет читает .git/ файлами,
@@ -315,4 +316,95 @@ it('бросает исключение, если репозитория нет'
     expect(fn () => readGit($directory))->toThrow(Exception::class, 'git not found');
 
     removeDirectory($directory);
+});
+
+/** Репозиторий в формате reftable; null — установленный git его не умеет (до 2.45). */
+function makeReftableRepository(string $objectFormat = 'sha1'): ?string
+{
+    $directory = sys_get_temp_dir().'/space-healthcheck-git-'.bin2hex(random_bytes(6));
+    mkdir($directory, 0o777, true);
+    git($directory, "init --quiet --initial-branch=main --ref-format=reftable --object-format={$objectFormat}");
+
+    if (! is_file($directory.'/.git/reftable/tables.list')) {
+        removeDirectory($directory);
+
+        return null;
+    }
+
+    git($directory, 'config user.email test@example.com');
+    git($directory, 'config user.name Test');
+    git($directory, 'commit --quiet --allow-empty -m "Initial commit"');
+
+    return $directory;
+}
+
+it('читает ветку и теги из reftable', function (string $objectFormat) {
+    $repository = makeReftableRepository($objectFormat) ?? $this->markTestSkipped('git без reftable');
+
+    try {
+        git($repository, 'checkout --quiet -b feature/reftable');
+        $hashes = tagRepository($repository);
+
+        $expected = [
+            'branchName' => 'feature/reftable',
+            'tag' => 'v2.0.0',
+            'hash' => $hashes['annotated'],
+            'date' => (int) git($repository, "log -1 --format='%ct'"),
+        ];
+        expect(readGit($repository))->toBe($expected);
+
+        // После сжатия таблиц результат тот же.
+        git($repository, 'pack-refs --all');
+        expect(readGit($repository))->toBe($expected);
+
+        // Удалённый тег перекрывается записью об удалении в более поздней таблице.
+        git($repository, 'tag -d v2.0.0');
+        expect(readGit($repository)['tag'])->toBeNull();
+
+        git($repository, 'checkout --quiet --detach v1.0.0');
+        expect(readGit($repository))->toMatchArray([
+            'branchName' => null,
+            'tag' => 'v1.0.0',
+            'hash' => $hashes['lightweight'],
+        ]);
+    } finally {
+        removeDirectory($repository);
+    }
+})->with(['sha1', 'sha256']);
+
+it('читает reftable из нескольких блоков', function () {
+    $repository = makeReftableRepository() ?? $this->markTestSkipped('git без reftable');
+
+    try {
+        $hash = git($repository, 'rev-parse HEAD');
+        $commands = '';
+        for ($i = 0; $i < 1500; $i++) {
+            $commands .= "create refs/tags/build/{$i} {$hash}\n";
+        }
+        file_put_contents($repository.'/refs.txt', $commands);
+        git($repository, 'update-ref --stdin < refs.txt');
+        git($repository, 'pack-refs --all');
+
+        expect(readGit($repository))->toMatchArray(['branchName' => 'main', 'tag' => 'build/1499', 'hash' => $hash]);
+        expect(array_keys(Reftable::read($repository.'/.git')))->toHaveCount(1502);
+    } finally {
+        removeDirectory($repository);
+    }
+});
+
+it('читает HEAD worktree в формате reftable', function () {
+    $repository = makeReftableRepository() ?? $this->markTestSkipped('git без reftable');
+    $worktree = $repository.'-worktree';
+
+    try {
+        git($repository, 'worktree add --quiet -b worktree-branch '.escapeshellarg($worktree));
+
+        expect(readGit($worktree))->toMatchArray([
+            'branchName' => 'worktree-branch',
+            'hash' => git($repository, 'rev-parse HEAD'),
+        ]);
+    } finally {
+        removeDirectory($worktree);
+        removeDirectory($repository);
+    }
 });
